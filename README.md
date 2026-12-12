@@ -63,7 +63,7 @@ For best results, turn off **Private DNS** in Android settings and
 - [x] Foreground VPN service with start/stop
 - [x] DNS parsing, blocklist matching and forwarding
 - [x] On-screen counter and recent blocks
-- [ ] Unit tests
+- [x] Unit tests
 - [ ] Whitelist and per-app settings
 - [ ] Choice of upstream DNS server
 - [ ] Start on boot
