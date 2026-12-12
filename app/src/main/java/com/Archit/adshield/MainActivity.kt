@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainScreen() {
     val context = LocalContext.current
-    var running by remember { mutableStateOf(false) }
+    var running by remember { mutableStateOf(AdShieldVpnService.isRunning) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -105,5 +105,7 @@ private fun startVpn(context: Context) {
 }
 
 private fun stopVpn(context: Context) {
-    context.stopService(Intent(context, AdShieldVpnService::class.java))
+    val intent = Intent(context, AdShieldVpnService::class.java)
+        .setAction(AdShieldVpnService.ACTION_STOP)
+    context.startService(intent)
 }
