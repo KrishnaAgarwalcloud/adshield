@@ -21,6 +21,8 @@ import java.net.InetAddress
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 class AdShieldVpnService : VpnService() {
 
@@ -77,7 +79,8 @@ class AdShieldVpnService : VpnService() {
         vpnInterface = iface
         running = true
         isRunning = true
-        blockedCount.set(0)
+        blockedTotal.value = 0
+        recentBlocked.value = emptyList()
         vpnThread = Thread { runPacketLoop(iface, blocklist) }.also { it.start() }
         Log.d(TAG, "VPN interface established")
     }
@@ -113,8 +116,11 @@ class AdShieldVpnService : VpnService() {
         val query = DnsPacketParser.parse(buffer, length) ?: return
 
         if (blocklist.isBlocked(query.domain)) {
-            val total = blockedCount.incrementAndGet()
-            Log.d(TAG, "BLOCKED: ${query.domain} (total $total)")
+            blockedTotal.update { it + 1 }
+            recentBlocked.update { old ->
+                (listOf(query.domain) + old.filter { it != query.domain }).take(30)
+            }
+            Log.d(TAG, "BLOCKED: ${query.domain}")
             val dnsReply = DnsPacketParser.buildBlockedResponse(query)
             writePacket(output, DnsPacketParser.wrapInIpUdp(query, dnsReply))
         } else {
@@ -219,9 +225,14 @@ class AdShieldVpnService : VpnService() {
         private const val UPSTREAM_DNS = "1.1.1.1"
         const val ACTION_STOP = "com.Archit.adshield.STOP"
 
-        @Volatile
-        var isRunning = false
+        val runningState = MutableStateFlow(false)
+        val blockedTotal = MutableStateFlow(0)
+        val recentBlocked = MutableStateFlow<List<String>>(emptyList())
 
-        val blockedCount = AtomicInteger(0)
+        var isRunning: Boolean
+            get() = runningState.value
+            set(value) {
+                runningState.value = value
+            }
     }
 }
