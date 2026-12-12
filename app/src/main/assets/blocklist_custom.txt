@@ -1,0 +1,8 @@
+# My own rules: one domain per line. A listed domain also blocks its subdomains.
+vinnyvower.cfd
+navviesacoria.cfd
+lomavi.icu
+racistsmorrapeele.cyou
+lawedfractur.qpon
+trakit38.com
+videom-din.site

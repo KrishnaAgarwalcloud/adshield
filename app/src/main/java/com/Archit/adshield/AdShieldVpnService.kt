@@ -13,11 +13,20 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class AdShieldVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var vpnThread: Thread? = null
+    private val executor: ExecutorService = Executors.newFixedThreadPool(8)
 
     @Volatile
     private var running = false
@@ -43,6 +52,15 @@ class AdShieldVpnService : VpnService() {
     private fun startVpn() {
         if (vpnInterface != null) return
 
+        val blocklist = try {
+            Blocklist.fromAssets(this)
+        } catch (e: IOException) {
+            Log.e(TAG, "Could not load blocklist.txt: ${e.message}")
+            stopSelf()
+            return
+        }
+        Log.d(TAG, "Blocklist loaded: ${blocklist.size} domains")
+
         val iface = Builder()
             .setSession("AdShield")
             .addAddress(VPN_ADDRESS, 32)
@@ -59,12 +77,14 @@ class AdShieldVpnService : VpnService() {
         vpnInterface = iface
         running = true
         isRunning = true
-        vpnThread = Thread { runPacketLoop(iface) }.also { it.start() }
+        blockedCount.set(0)
+        vpnThread = Thread { runPacketLoop(iface, blocklist) }.also { it.start() }
         Log.d(TAG, "VPN interface established")
     }
 
-    private fun runPacketLoop(iface: ParcelFileDescriptor) {
+    private fun runPacketLoop(iface: ParcelFileDescriptor, blocklist: Blocklist) {
         val fd = iface.fileDescriptor
+        val output = FileOutputStream(fd)
         val buffer = ByteArray(32767)
         val pollFd = StructPollfd()
         pollFd.fd = fd
@@ -77,10 +97,7 @@ class AdShieldVpnService : VpnService() {
                 if (ready > 0) {
                     val length = Os.read(fd, buffer, 0, buffer.size)
                     if (length > 0) {
-                        val domain = DnsPacketParser.extractDomain(buffer, length)
-                        if (domain != null) {
-                            Log.d(TAG, "DNS query: $domain")
-                        }
+                        handlePacket(buffer, length, blocklist, output)
                     }
                 }
             }
@@ -88,6 +105,54 @@ class AdShieldVpnService : VpnService() {
             Log.d(TAG, "Packet loop ended: ${e.message}")
         }
         Log.d(TAG, "Packet loop finished")
+    }
+
+    private fun handlePacket(
+        buffer: ByteArray, length: Int, blocklist: Blocklist, output: FileOutputStream
+    ) {
+        val query = DnsPacketParser.parse(buffer, length) ?: return
+
+        if (blocklist.isBlocked(query.domain)) {
+            val total = blockedCount.incrementAndGet()
+            Log.d(TAG, "BLOCKED: ${query.domain} (total $total)")
+            val dnsReply = DnsPacketParser.buildBlockedResponse(query)
+            writePacket(output, DnsPacketParser.wrapInIpUdp(query, dnsReply))
+        } else {
+            Log.v(TAG, "ALLOWED: ${query.domain}")
+            executor.execute { forwardQuery(query, output) }
+        }
+    }
+
+    // Runs on a worker thread: ask the real DNS server and hand its answer back to the app
+    private fun forwardQuery(query: DnsQuery, output: FileOutputStream) {
+        try {
+            DatagramSocket().use { socket ->
+                protect(socket) // keep our own traffic out of the VPN
+                socket.soTimeout = 5000
+                val upstream = InetAddress.getByName(UPSTREAM_DNS)
+                socket.send(
+                    DatagramPacket(query.dnsPayload, query.dnsPayload.size, upstream, 53)
+                )
+                val replyBuffer = ByteArray(4096)
+                val reply = DatagramPacket(replyBuffer, replyBuffer.size)
+                socket.receive(reply)
+                val dnsReply = replyBuffer.copyOf(reply.length)
+                writePacket(output, DnsPacketParser.wrapInIpUdp(query, dnsReply))
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Forward failed for ${query.domain}: ${e.message}")
+        }
+    }
+
+    // Several threads write to the interface, so only one may write at a time
+    private fun writePacket(output: FileOutputStream, packet: ByteArray) {
+        synchronized(output) {
+            try {
+                output.write(packet)
+            } catch (e: IOException) {
+                Log.d(TAG, "Write failed: ${e.message}")
+            }
+        }
     }
 
     private fun startForegroundWithNotification() {
@@ -137,6 +202,7 @@ class AdShieldVpnService : VpnService() {
         running = false
         vpnThread?.join(3000)        // wait for the packet loop to finish
         vpnThread = null
+        executor.shutdownNow()       // stop any lookups still in flight
         vpnInterface?.close()        // closing the interface turns the VPN off
         vpnInterface = null
         isRunning = false
@@ -150,9 +216,12 @@ class AdShieldVpnService : VpnService() {
         private const val NOTIFICATION_ID = 1
         private const val VPN_ADDRESS = "10.0.0.2"
         private const val DNS_ADDRESS = "10.0.0.1"
+        private const val UPSTREAM_DNS = "1.1.1.1"
         const val ACTION_STOP = "com.Archit.adshield.STOP"
 
         @Volatile
         var isRunning = false
+
+        val blockedCount = AtomicInteger(0)
     }
 }
