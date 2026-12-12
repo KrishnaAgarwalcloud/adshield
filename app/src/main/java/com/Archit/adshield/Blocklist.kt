@@ -48,7 +48,7 @@ class Blocklist(private val domains: Set<String>) {
         }
 
         // Understands: "domain", "0.0.0.0 domain", "local=/domain/", "||domain^", "*.domain"
-        private fun parseLine(raw: String): String? {
+        internal fun parseLine(raw: String): String? {
             var line = raw.trim().lowercase()
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) return null
             line = line.substringBefore('#').trim()
