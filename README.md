@@ -74,6 +74,7 @@ For best results, turn off **Private DNS** in Android settings and
   [HaGeZi DNS Blocklists](https://github.com/hagezi/dns-blocklists)
 
 ## License
+MIT, see [LICENSE](LICENSE)
+## Contributors
 
-MIT, see [LICENSE](LICENSE).
-Krishna Agarwal king
+- Krishna Agarwal
