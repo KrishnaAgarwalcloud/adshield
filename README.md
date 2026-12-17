@@ -75,4 +75,7 @@ For best results, turn off **Private DNS** in Android settings and
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE)
+## Contributors
+
+- Krishna Agarwal
